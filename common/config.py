@@ -5,8 +5,9 @@ import uuid
 
 from dotenv import load_dotenv
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the DormBot folder
 load_dotenv(os.path.join(BASE_DIR, '.env'))
+os.makedirs(os.path.join(BASE_DIR, 'data'), exist_ok=True)   # databases and charts; not in git
 
 logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(name)s %(levelname)s: %(message)s',
                     datefmt='%Y-%m-%d %H:%M:%S')
@@ -43,7 +44,7 @@ BOT_DEVICE_ID = _get('BOT_DEVICE_ID') or _stable_id('DormLineBot')
 BOT_DEVICE_NAME = _get('BOT_DEVICE_NAME', 'DormLineBot')
 
 # ---- DormMeter ----
-METER_DB = _path('METER_DB', 'meter.db')              # room -> phone (phones stay on this side)
+METER_DB = _path('METER_DB', 'data/meter.db')         # room -> phone (phones stay on this side)
 METER_POLL_MINUTES = int(_get('METER_POLL_MINUTES', 15))
 
 # ---- LINE bot ----
@@ -51,8 +52,8 @@ LINE_CHANNEL_SECRET = _get('LINE_CHANNEL_SECRET', '')
 LINE_CHANNEL_ACCESS_TOKEN = _get('LINE_CHANNEL_ACCESS_TOKEN', '')
 BOT_PORT = int(_get('BOT_PORT', 5002))
 PUBLIC_URL = _get('PUBLIC_URL')                         # optional; otherwise read from the local ngrok agent
-BOT_DB = _path('BOT_DB', 'bot.db')
-CHART_DIR = _path('CHART_DIR', 'static/charts')
+BOT_DB = _path('BOT_DB', 'data/bot.db')
+CHART_DIR = _path('CHART_DIR', 'data/charts')
 LOW_BALANCE = float(_get('LOW_BALANCE', 100))           # NTD; used when the IoTtalk join function is not set
 DAILY_REPORT_TIME = _get('DAILY_REPORT_TIME', '20:00')  # HH:MM, Asia/Taipei
 METER_TIMEOUT = float(_get('METER_TIMEOUT', 20))        # seconds to wait for DormMeter before giving up

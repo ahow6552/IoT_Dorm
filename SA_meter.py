@@ -12,9 +12,8 @@ import threading
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-import config
-import protocol
-from checkDorm import query_dorm
+from common import config, protocol
+from meter.checkDorm import query_dorm
 
 ServerURL = config.IOTTALK_SERVER
 MQTT_broker = config.MQTT_BROKER

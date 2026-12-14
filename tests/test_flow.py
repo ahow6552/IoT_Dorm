@@ -22,12 +22,10 @@ os.environ.update({
 })
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import bot_db
-import config
-import iottalk_join_function
-import linebot_app
 import SA_linebot
 import SA_meter
+from bot import bot_db, linebot_app
+from common import config, iottalk_join_function
 
 # ---------- fakes ----------
 PHONES = {'D203': '0912345678', 'B106': '0911111111'}   # what the school system accepts
@@ -159,7 +157,10 @@ ok('chart: 24h usage counts drops only (recharge ignored)', '用掉約 471.0 元
 chart_path = '/charts/' + items[1].rsplit('/', 1)[1]
 r = client.get(chart_path)
 ok('chart image is served', r.status_code == 200 and r.mimetype == 'image/png', (r.status_code, r.mimetype))
-ok('nothing else is served', client.get('/static/charts/x.png').status_code == 404)
+leaks = ['/charts/../bot.db', '/charts/%2e%2e/bot.db', '/charts/..%2fmeter.db', '/data/bot.db', '/bot.db']
+ok('databases next to the charts folder are not served',
+   os.path.exists(config.BOT_DB) and all(client.get(p).status_code == 404 for p in leaks),
+   [(p, client.get(p).status_code) for p in leaks])
 
 n = len(sent)
 linebot_app.daily_report()

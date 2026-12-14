@@ -13,8 +13,8 @@ DormLineBot ──Msg-I──▶ IoTtalk ──Query-O──▶ DormMeter ──
           (join function：判斷低餘額)
 ```
 
-- **DormMeter**（虛擬感測器）：爬宿舍電費系統，結果送到 `Balance-I`；從 `Query-O` 接收指令。電話號碼只存在這一端的資料庫（`meter.db`）。
-- **DormLineBot**（課程的 LineBot model）：接收 LINE webhook，把指令送到 `Msg-I`；從 `Msg-O` 收結果後回覆或推播。負責綁定資料、用電紀錄、圖表和低餘額通知（`bot.db`）。
+- **DormMeter**（虛擬感測器）：爬宿舍電費系統，結果送到 `Balance-I`；從 `Query-O` 接收指令。電話號碼只存在這一端的資料庫（`data/meter.db`）。
+- **DormLineBot**（課程的 LineBot model）：接收 LINE webhook，把指令送到 `Msg-I`；從 `Msg-O` 收結果後回覆或推播。負責綁定資料、用電紀錄、圖表和低餘額通知（`data/bot.db`）。
 
 ## 1. IoTtalk 設定（class.iottalk.tw）
 
@@ -44,7 +44,7 @@ LineBot model（`Msg-I` 為 string、`Msg-O` 為 float）使用課程現成的�
 3. 連兩條線：
    - **Join 1**：`DormLineBot.Msg-I` → `DormMeter.Query-O`
    - **Join 2**：`DormMeter.Balance-I` → `DormLineBot.Msg-O`
-4. （選用）在 Join 2 掛上 join function，程式碼在 [iottalk_join_function.py](iottalk_join_function.py)：
+4. （選用）在 Join 2 掛上 join function，程式碼在 [common/iottalk_join_function.py](common/iottalk_join_function.py)：
    ```python
    def run(*args):
        import json
@@ -86,12 +86,12 @@ Balance-I → Msg-O
 cd /ahow/IoT/DormBot
 ./run_meter.sh            # 終端機 1：DormMeter DA
 ./run_bot.sh              # 終端機 2：DormLineBot DA + webhook（port 5002）
-./venv/bin/python tunnel.py   # 終端機 3：在已經在跑的 ngrok 上多開一條 tunnel 到 5002，印出 webhook URL
+./venv/bin/python -m bot.tunnel   # 終端機 3：在已經在跑的 ngrok 上多開一條 tunnel 到 5002，印出 webhook URL
 ```
 
-把 `tunnel.py` 印出的 `https://.../callback` 貼到 LINE Developers → Messaging API → Webhook URL，打開 Use webhook，按 Verify。
+把終端機 3 印出的 `https://.../callback` 貼到 LINE Developers → Messaging API → Webhook URL，打開 Use webhook，按 Verify。
 
-`tunnel.py` 透過 ngrok 本機 API 加開 tunnel，不會改到舊 bot（port 5001）的網址。注意：ngrok agent 重啟後這條 tunnel 會消失，要重跑 `tunnel.py` 並更新 webhook URL。
+`tunnel.py` 透過 ngrok 本機 API 加開 tunnel，不會改到舊 bot（port 5001）的網址。注意：ngrok agent 重啟後這條 tunnel 會消失，要重跑 `./venv/bin/python -m bot.tunnel` 並更新 webhook URL。
 
 ## 4. LINE 指令
 
@@ -117,15 +117,26 @@ cd /ahow/IoT/DormBot
 
 ## 檔案
 
-| 檔案 | 說明 |
-|---|---|
-| `SA_meter.py` | DormMeter DA：`Balance-I` / `Query-O`、爬蟲工作佇列、定時更新 |
-| `SA_linebot.py` | DormLineBot DA：`Msg-I` / `Msg-O` |
-| `linebot_app.py` | LINE webhook、指令、回覆/推播、圖表、日報 |
-| `protocol.py` | 經過 IoTtalk 的 JSON 訊息格式 |
-| `bot_db.py` | bot 端 SQLite：使用者 ↔ 房號、用電紀錄、通知狀態 |
-| `iottalk_join_function.py` | Join 2 的 join function |
-| `tunnel.py` | 取得 / 加開 ngrok tunnel |
-| `config.py`、`.env` | 設定 |
-| `DAI.py`、`DAN.py`、`csmapi.py` | IoTtalk Dummy_Device 框架（原封不動） |
-| `checkDorm.py`、`chart_generator.py` | 沿用 NYCU_TN_DORM 的爬蟲與畫圖 |
+```
+DormBot/
+├── run_meter.sh / run_bot.sh     啟動兩個 DA
+├── SA_meter.py                   DormMeter DA：Balance-I / Query-O、爬蟲工作佇列、定時更新
+├── SA_linebot.py                 DormLineBot DA：Msg-I / Msg-O
+├── DAI.py  DAN.py  csmapi.py     IoTtalk Dummy_Device 框架（原封不動）
+├── meter/                        電表端
+│   └── checkDorm.py              宿舍電費爬蟲（沿用 NYCU_TN_DORM）
+├── bot/                          LINE Bot 端
+│   ├── linebot_app.py            LINE webhook、指令、回覆/推播、圖表、日報
+│   ├── bot_db.py                 SQLite：使用者 ↔ 房號、用電紀錄、通知狀態
+│   ├── chart_generator.py        畫餘額折線圖（沿用 NYCU_TN_DORM）
+│   └── tunnel.py                 取得 / 加開 ngrok tunnel
+├── common/                       兩端共用
+│   ├── config.py                 讀取 .env 的設定
+│   ├── protocol.py               經過 IoTtalk 的 JSON 訊息格式
+│   └── iottalk_join_function.py  Join 2 的 join function（貼到 IoTtalk 網頁用）
+├── tests/test_flow.py            離線整體測試
+├── data/                         執行時產生：meter.db、bot.db、charts/（不進 git）
+└── .env                          密鑰與設定（不進 git，範本是 .env.example）
+```
+
+`SA_*.py` 和 `DAI.py` 要留在根目錄：`DAI.py` 只能載入同一層的 SA 模組。

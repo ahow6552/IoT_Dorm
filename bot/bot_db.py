@@ -2,7 +2,7 @@
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-import config
+from common import config
 
 TW = timezone(timedelta(hours=8))
 TIME_FMT = '%Y-%m-%d %H:%M:%S'

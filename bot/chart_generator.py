@@ -15,7 +15,7 @@ def generate_chart(records, filename="usage_chart.png"):
     參數:
         records: 一個包含多個 Tuple 的 List，格式為 [(時間字串, 餘額), ...]
                  例如: [('2023-10-01 12:00:00', 1200.5), ('2023-10-01 13:00:00', 1195.0)]
-        filename (str): 輸出的圖片檔案路徑，預設會存入 static/charts/ 資料夾
+        filename (str): 輸出的圖片檔案路徑，bot 會存入 data/charts/ 資料夾
         
     回傳:
         str: 儲存成功的檔案路徑，若沒有紀錄可畫則回傳 None

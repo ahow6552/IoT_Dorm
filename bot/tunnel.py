@@ -1,6 +1,6 @@
 """Find or add the ngrok tunnel for the LINE bot on the ngrok agent that is already running.
 
-    python tunnel.py      # prints the webhook URL to paste into LINE Developers
+    python -m bot.tunnel      # (from the DormBot folder) prints the webhook URL to paste into LINE Developers
 
 Adding a tunnel through the agent API leaves the agent's other tunnels (and their URLs) untouched.
 """
@@ -8,7 +8,7 @@ import sys
 
 import requests
 
-import config
+from common import config
 
 AGENT_API = 'http://127.0.0.1:4040/api/tunnels'
 

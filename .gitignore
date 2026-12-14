@@ -1,5 +1,6 @@
 .env
-*.db
 venv/
 __pycache__/
-static/charts/*.png
+# databases (phone numbers, LINE user ids) and chart images
+data/
+*.db

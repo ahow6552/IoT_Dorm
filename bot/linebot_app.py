@@ -21,11 +21,8 @@ from linebot.v3.messaging import (ApiClient, Configuration, ImageMessage, Messag
                                   ReplyMessageRequest, ShowLoadingAnimationRequest, TextMessage)
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
-import bot_db
-import chart_generator
-import config
-import protocol
-import tunnel
+from bot import bot_db, chart_generator, tunnel
+from common import config, protocol
 
 log = logging.getLogger('DormLineBot')
 app = Flask(__name__, static_folder=None)
@@ -194,7 +191,7 @@ def chart_messages(room, header=''):
     text = f'{header}{room} 目前餘額：{records[-1][1]:g} 元\n過去 24 小時用掉約 {used:.1f} 元'
     base = tunnel.public_url()
     if not base:
-        log.error('No public URL for chart images: run "python tunnel.py" or set PUBLIC_URL in .env')
+        log.error('No public URL for chart images: run "python -m bot.tunnel" or set PUBLIC_URL in .env')
         return [TextMessage(text=text)]
     url = f'{base}/charts/{make_chart(room, records)}'
     return [TextMessage(text=text), ImageMessage(originalContentUrl=url, previewImageUrl=url)]
@@ -274,5 +271,5 @@ def run():
     scheduler.start()
     url = tunnel.public_url()
     print(f'LINE webhook URL: {url}/callback' if url else
-          f'No public URL for port {config.BOT_PORT} yet: run "python tunnel.py" in another terminal.')
+          f'No public URL for port {config.BOT_PORT} yet: run "python -m bot.tunnel" in another terminal.')
     app.run('127.0.0.1', port=config.BOT_PORT, threaded=True, use_reloader=False)

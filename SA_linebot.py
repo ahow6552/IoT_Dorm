@@ -7,13 +7,12 @@ Run with:  python DAI.py SA_linebot
 import logging
 import sys
 
-import config
-import protocol
+from common import config, protocol
 
 if not (config.LINE_CHANNEL_SECRET and config.LINE_CHANNEL_ACCESS_TOKEN):
     sys.exit('LINE_CHANNEL_SECRET / LINE_CHANNEL_ACCESS_TOKEN missing: copy .env.example to .env and fill them in.')
 
-import linebot_app
+from bot import linebot_app
 
 ServerURL = config.IOTTALK_SERVER
 MQTT_broker = config.MQTT_BROKER
