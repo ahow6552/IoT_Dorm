@@ -82,6 +82,20 @@ Balance-I → Msg-O
 
 ## 3. 執行
 
+**長時間運行**（用 tmux，關掉 SSH 或 VSCode 也會繼續跑）：
+
+```bash
+cd /ahow/IoT/DormBot
+./deploy.sh start         # 啟動；另有 stop / restart / status
+tmux attach -t dormbot    # 看畫面：Ctrl+b n 切換視窗，Ctrl+b d 離開（不要按 Ctrl+C）
+```
+
+程式當掉會在 5 秒後自動重啟，log 在 `data/logs/`。server 重開機後要再執行一次 `./deploy.sh start`，ngrok 也要重開。IoTtalk 網頁不用開著，但專案裡的裝置和兩條 Join 要保持連上。
+
+**課程的 IoTtalk server 會在清晨 5 點左右重啟**（12/9 和 12/17 都觀察到），重啟後專案裡的裝置綁定會消失，資料就停住。每天用 `./deploy.sh status` 看「最後一筆餘額」，停住的話到專案頁面重新選一次兩個裝置。
+
+**手動執行**（開發時用）：
+
 ```bash
 cd /ahow/IoT/DormBot
 ./run_meter.sh            # 終端機 1：DormMeter DA
@@ -92,6 +106,8 @@ cd /ahow/IoT/DormBot
 把終端機 3 印出的 `https://.../callback` 貼到 LINE Developers → Messaging API → Webhook URL，打開 Use webhook，按 Verify。
 
 `tunnel.py` 透過 ngrok 本機 API 加開 tunnel，不會改到舊 bot（port 5001）的網址。注意：ngrok agent 重啟後這條 tunnel 會消失，要重跑 `./venv/bin/python -m bot.tunnel` 並更新 webhook URL。
+
+圖表為什麼不用圖片訊息：圖片訊息要由每個人的 LINE 自己到我們的網址抓 PNG。Windows 版 LINE 從來沒有對 DormBot 的圖發出請求（ngrok 紀錄裡查不到），聊天室裡就是一張空白圖；同一台電腦抓舊 bot 的圖卻正常，原因還沒查到。所以 2026-12-17 起改用 Flex Message，把折線圖（格線、金額與時間刻度）直接畫在訊息裡，淺色線段代表那段時間沒有資料。原本的「開啟原圖」按鈕已拿掉，bot 也不再產生 PNG。
 
 ## 4. LINE 指令
 
@@ -113,13 +129,14 @@ cd /ahow/IoT/DormBot
 ./venv/bin/python tests/test_flow.py
 ```
 
-離線模擬整條流程：LINE webhook → Msg-I → IoTtalk → Query-O → DormMeter → Balance-I → join function → Msg-O → LINE。爬蟲和 LINE API 用假的，不會連網。共 30 項檢查，涵蓋綁定、查詢、低餘額通知、圖表、日報、逾時、隱私和解除綁定。
+離線模擬整條流程：LINE webhook → Msg-I → IoTtalk → Query-O → DormMeter → Balance-I → join function → Msg-O → LINE。爬蟲和 LINE API 用假的，不會連網。共 38 項檢查，涵蓋綁定、查詢、低餘額通知、圖表、日報、逾時、隱私和解除綁定。
 
 ## 檔案
 
 ```
 DormBot/
-├── run_meter.sh / run_bot.sh     啟動兩個 DA
+├── deploy.sh                     用 tmux 長時間運行兩個 DA
+├── run_meter.sh / run_bot.sh     手動啟動單一 DA
 ├── SA_meter.py                   DormMeter DA：Balance-I / Query-O、爬蟲工作佇列、定時更新
 ├── SA_linebot.py                 DormLineBot DA：Msg-I / Msg-O
 ├── DAI.py  DAN.py  csmapi.py     IoTtalk Dummy_Device 框架（原封不動）
@@ -128,7 +145,8 @@ DormBot/
 ├── bot/                          LINE Bot 端
 │   ├── linebot_app.py            LINE webhook、指令、回覆/推播、圖表、日報
 │   ├── bot_db.py                 SQLite：使用者 ↔ 房號、用電紀錄、通知狀態
-│   ├── chart_generator.py        畫餘額折線圖（沿用 NYCU_TN_DORM）
+│   ├── flex_chart.py             聊天室裡的餘額折線圖（LINE Flex Message，不用下載圖片）
+│   ├── chart_generator.py        畫 PNG 折線圖（沿用 NYCU_TN_DORM），目前沒有用到
 │   └── tunnel.py                 取得 / 加開 ngrok tunnel
 ├── common/                       兩端共用
 │   ├── config.py                 讀取 .env 的設定
