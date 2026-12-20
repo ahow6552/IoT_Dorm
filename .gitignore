@@ -1,6 +1,6 @@
 .env
 venv/
 __pycache__/
-# databases (phone numbers, LINE user ids) and chart images
+# databases (phone numbers, LINE user ids) and logs
 data/
 *.db

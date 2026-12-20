@@ -1,19 +1,15 @@
-"""LINE side of DormLineBot: webhook, commands, replies/pushes and the daily report.
+"""DormBot's LINE side: webhook, commands, replies/pushes, charts and the daily report.
 
-SA_linebot.py connects this module to IoTtalk:
-    next_outgoing()  -> Msg-I  (commands for DormMeter)
-    handle_iottalk() <- Msg-O  (results and updates from DormMeter)
+Balances come from meter.service in the same process: commands go in with meter.submit(), and results come
+back through on_answer() (a user's bind / query) and on_update() (the scheduled polls).
 """
 import logging
-import queue
 import re
-import threading
 import time
-import uuid
 from datetime import datetime
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from flask import Flask, abort, request, send_from_directory
+from flask import Flask, abort, request
 from linebot.v3 import WebhookHandler
 from linebot.v3.exceptions import InvalidSignatureError
 from linebot.v3.messaging import (ApiClient, Configuration, MessagingApi, PushMessageRequest, ReplyMessageRequest,
@@ -21,9 +17,10 @@ from linebot.v3.messaging import (ApiClient, Configuration, MessagingApi, PushMe
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
 from bot import bot_db, flex_chart, tunnel
-from common import config, protocol
+from common import config
+from meter import service as meter
 
-log = logging.getLogger('DormLineBot')
+log = logging.getLogger('DormBot')
 app = Flask(__name__, static_folder=None)
 handler = WebhookHandler(config.LINE_CHANNEL_SECRET)
 configuration = Configuration(access_token=config.LINE_CHANNEL_ACCESS_TOKEN)
@@ -76,93 +73,52 @@ def answer(p, messages):
             log.warning(f'Reply failed ({e}); sending as push')
     push(p['user'], messages)
 
-# ---------- requests to DormMeter through IoTtalk ----------
-outgoing = queue.Queue()    # JSON strings waiting to go out on Msg-I
-pending = {}                # req id -> {'type', 'user', 'token', 'room', 'time'}
-pending_lock = threading.Lock()
-
-def next_outgoing():
+# ---------- requests to the meter ----------
+def ask_meter(kind, user, token, room, phone=None):
+    asked = time.monotonic()
+    meter.submit(kind, room, phone, on_done=lambda result: on_answer(result, user, token, asked))
     try:
-        return outgoing.get_nowait()
-    except queue.Empty:
-        return None
-
-def send_to_meter(msg):
-    outgoing.put(protocol.encode(msg))
-
-def ask_meter(kind, user, token, room, **extra):
-    req = uuid.uuid4().hex[:8]
-    with pending_lock:
-        pending[req] = {'type': kind, 'user': user, 'token': token, 'room': room, 'time': time.monotonic()}
-    send_to_meter({'type': kind, 'req': req, 'room': room, **extra})
-    try:
-        _show_loading(user)   # "typing" dots while the request goes round IoTtalk
+        _show_loading(user)   # "typing" dots while the school system is read
     except Exception as e:
         log.debug(f'Loading animation failed: {e}')
 
-def expire_pending():
-    now = time.monotonic()
-    with pending_lock:
-        expired = [req for req, p in pending.items() if now - p['time'] > config.METER_TIMEOUT]
-        expired = [pending.pop(req) for req in expired]
-    for p in expired:
-        log.error(f'No answer from DormMeter for {p["type"]} {p["room"]}. Is SA_meter running, '
-                  'and are both IoTtalk joins (Msg-I -> Query-O, Balance-I -> Msg-O) connected?')
-        answer(p, '電表裝置暫時沒有回應，請稍後再試。')
+def is_low(balance):
+    return balance < config.LOW_BALANCE
 
-def _expire_loop():
-    while True:
-        time.sleep(1)
-        try:
-            expire_pending()
-        except Exception:
-            log.exception('expire_pending failed')
-
-# ---------- results from DormMeter through IoTtalk ----------
-def is_low(msg):
-    low = msg.get('low')    # set by the IoTtalk join function, when it is attached
-    return bool(low) if low is not None else msg['balance'] < config.LOW_BALANCE
-
-def handle_iottalk(msg):
-    if not msg or msg.get('type') not in ('bind', 'query', 'update') or not msg.get('room'):
-        log.warning(f'Ignored a Msg-O sample that is not a DormMeter result: {msg!r}')
+def on_answer(result, user, token, asked):
+    """Result of a user's bind / query."""
+    p, room = {'user': user, 'token': token, 'time': asked}, result['room']
+    if not result['ok']:
+        action = '綁定' if result['type'] == 'bind' else '查詢'
+        answer(p, f'{action}失敗：{result["error"]}')
         return
-    room = msg['room']
-    if msg.get('ok'):
-        bot_db.record_usage(room, msg['balance'])
-    if msg['type'] == 'update':
-        if msg.get('ok'):
-            check_low_balance(room, msg)
-        else:
-            log.error(f'Scheduled update for {room} failed: {msg.get("error")}')
-        return
-
-    with pending_lock:
-        p = pending.pop(msg.get('req'), None)
-    if p is None:
-        log.warning(f'Answer for {room} arrived after the timeout (req {msg.get("req")}); dropped')
-        return
-    if not msg.get('ok'):
-        action = '綁定' if p['type'] == 'bind' else '查詢'
-        answer(p, f'{action}失敗：{msg.get("error", "未知錯誤")}')
-        return
-    if p['type'] == 'bind':
-        old_room = bot_db.get_room(p['user'])
-        bot_db.upsert_user(p['user'], room)
+    bot_db.record_usage(room, result['balance'])
+    if result['type'] == 'bind':
+        old_room = bot_db.get_room(user)
+        bot_db.upsert_user(user, room)
         if old_room and old_room != room and not bot_db.users_in_room(old_room):
-            send_to_meter({'type': 'unbind', 'room': old_room})
-        text = f'綁定成功！\n房號：{room}\n目前餘額：{msg["balance"]:g} 元'
+            meter.forget(old_room)
+        text = f'綁定成功！\n房號：{room}\n目前餘額：{result["balance"]:g} 元'
     else:
-        text = f'房號：{room}\n儲值餘額：{msg["balance"]:g} 元\n查詢時間：{msg.get("time", "")}'
-    if is_low(msg):
+        text = f'房號：{room}\n儲值餘額：{result["balance"]:g} 元\n查詢時間：{result.get("time", "")}'
+    if is_low(result['balance']):
         text += '\n⚠️ 餘額偏低，記得儲值！'
     answer(p, text)
 
-def check_low_balance(room, msg):
-    low, alerted = is_low(msg), bot_db.get_alerted(room)
+def on_update(result):
+    """Result of a scheduled poll."""
+    room = result['room']
+    if not result['ok']:
+        log.error(f'Scheduled update for {room} failed: {result["error"]}')
+        return
+    bot_db.record_usage(room, result['balance'])
+    check_low_balance(room, result['balance'])
+
+def check_low_balance(room, balance):
+    low, alerted = is_low(balance), bot_db.get_alerted(room)
     if low and not alerted:
         for user in bot_db.users_in_room(room):
-            push(user, f'⚠️ {room} 電費餘額只剩 {msg["balance"]:g} 元，記得儲值！')
+            push(user, f'⚠️ {room} 電費餘額只剩 {balance:g} 元，記得儲值！')
         bot_db.set_alerted(room, True)
     elif not low and alerted:
         bot_db.set_alerted(room, False)     # recharged: warn again next time it drops
@@ -173,8 +129,8 @@ def stale_note(timestamp):
     last = datetime.strptime(timestamp, bot_db.TIME_FMT).replace(tzinfo=bot_db.TW)
     if (datetime.now(bot_db.TW) - last).total_seconds() <= 2 * config.METER_POLL_MINUTES * 60:
         return ''
-    log.error(f'Newest record is from {timestamp}. Are the devices still bound in the IoTtalk project?')
-    return f'\n⚠️ 資料只到 {last:%m/%d %H:%M}，之後電表沒有傳回新資料。'
+    log.error(f'Newest record is from {timestamp}: is the school system reachable? Look for "Query for" errors in this log.')
+    return f'\n⚠️ 資料只到 {last:%m/%d %H:%M}，之後沒有讀到新的餘額。'
 
 def chart_messages(room, header=''):
     """Summary text + 24 h chart for a room, or None when there are no records yet."""
@@ -199,7 +155,7 @@ def daily_report():
 def unbind(user, token, room):
     bot_db.delete_user(user)
     if not bot_db.users_in_room(room):
-        send_to_meter({'type': 'unbind', 'room': room})   # nobody left: DormMeter forgets the phone
+        meter.forget(room)      # nobody left in the room: forget its phone
     reply(token, f'已解除綁定 {room}。')
 
 @handler.add(FollowEvent)
@@ -234,7 +190,7 @@ def on_text(event):
 
 @app.route('/')
 def home():
-    return 'DormLineBot is running.'
+    return 'DormBot is running.'
 
 @app.route('/callback', methods=['POST'])
 def callback():
@@ -248,18 +204,13 @@ def callback():
         abort(400)
     return 'OK'
 
-@app.route('/charts/<path:filename>')
-def charts(filename):
-    """PNG charts sent before 2026-12-17; new charts are drawn inside the message."""
-    return send_from_directory(config.CHART_DIR, filename)
-
 def run():
-    threading.Thread(target=_expire_loop, daemon=True).start()
+    meter.start(on_update)
     hour, minute = map(int, config.DAILY_REPORT_TIME.split(':'))
     scheduler = BackgroundScheduler(timezone='Asia/Taipei')
     scheduler.add_job(daily_report, 'cron', hour=hour, minute=minute)
     scheduler.start()
     url = tunnel.public_url()
     print(f'LINE webhook URL: {url}/callback' if url else
-          f'No public URL for port {config.BOT_PORT} yet: run "python -m bot.tunnel" in another terminal.')
+          f'No public URL for port {config.BOT_PORT} yet: run "./venv/bin/python -m bot.tunnel".', flush=True)
     app.run('127.0.0.1', port=config.BOT_PORT, threaded=True, use_reloader=False)
