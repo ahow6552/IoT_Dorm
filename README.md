@@ -31,10 +31,6 @@ DormLineBot ──Msg-I──▶ IoTtalk ──Query-O──▶ DormMeter ──
 2. **建 Query-O**：Type 選 `ODF`，其餘同上，名稱輸入 `Query-O`。
 3. **建 model**：點左上角的 `Device Feature` 切換成 `Device Model` → DM Name 點 `add new DM` → 左邊清單 Type 選 `IDF`，勾 `Balance-I` → Type 換 `ODF`，勾 `Query-O` → Save → 名稱輸入 `DormMeter`。
 
-清單有好幾百個 feature，用瀏覽器 Ctrl+F 找比較快。名稱大小寫要完全一致。如果 Save 時跳出「name exists… replace it?」，請按取消，不要覆蓋別人的東西。
-
-LineBot model（`Msg-I` 為 string、`Msg-O` 為 float）使用課程現成的，不用新建也不要修改。
-
 ### 1-2 在專案中加入裝置並連線
 
 先執行兩個 DA（見第 3 節），裝置上線後在專案頁面：
@@ -53,7 +49,6 @@ LineBot model（`Msg-I` 為 string、`Msg-O` 為 float）使用課程現成的�
            msg['low'] = msg['balance'] < 100
        return json.dumps(msg)
    ```
-   沒掛也可以運作，bot 會用 `.env` 的 `LOW_BALANCE` 自己判斷。兩邊的門檻值請保持一致。
 
 兩個裝置的 device_id 依機器固定產生，重新啟動仍是同一台裝置。如果重啟後連線不見了，在專案頁面重新連上即可。
 
@@ -75,7 +70,7 @@ Balance-I → Msg-O
 
 ## 2. LINE 設定
 
-1. 在 [LINE Developers](https://developers.line.biz/) **新開一個** Messaging API channel（不要用正在上線的 NYCU_TN_DORM channel）。
+1. 在 [LINE Developers](https://developers.line.biz/) **新開一個** Messaging API channel。
 2. 把 Channel secret 和 Channel access token 填到 `.env` 的 `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`。
 3. 關閉「自動回應訊息」。
 4. Webhook URL 等第 3 節開好 tunnel 後再填。
@@ -105,7 +100,7 @@ cd /ahow/IoT/DormBot
 
 把終端機 3 印出的 `https://.../callback` 貼到 LINE Developers → Messaging API → Webhook URL，打開 Use webhook，按 Verify。
 
-`tunnel.py` 透過 ngrok 本機 API 加開 tunnel，不會改到舊 bot（port 5001）的網址。注意：ngrok agent 重啟後這條 tunnel 會消失，要重跑 `./venv/bin/python -m bot.tunnel` 並更新 webhook URL。
+`tunnel.py` 透過 ngrok 本機 API 加開 tunnel。注意：ngrok agent 重啟後這條 tunnel 會消失，要重跑 `./venv/bin/python -m bot.tunnel` 並更新 webhook URL。
 
 圖表為什麼不用圖片訊息：圖片訊息要由每個人的 LINE 自己到我們的網址抓 PNG。Windows 版 LINE 從來沒有對 DormBot 的圖發出請求（ngrok 紀錄裡查不到），聊天室裡就是一張空白圖；同一台電腦抓舊 bot 的圖卻正常，原因還沒查到。所以 2026-12-17 起改用 Flex Message，把折線圖（格線、金額與時間刻度）直接畫在訊息裡，淺色線段代表那段時間沒有資料。原本的「開啟原圖」按鈕已拿掉，bot 也不再產生 PNG。
 
@@ -156,5 +151,3 @@ DormBot/
 ├── data/                         執行時產生：meter.db、bot.db、charts/（不進 git）
 └── .env                          密鑰與設定（不進 git，範本是 .env.example）
 ```
-
-`SA_*.py` 和 `DAI.py` 要留在根目錄：`DAI.py` 只能載入同一層的 SA 模組。
