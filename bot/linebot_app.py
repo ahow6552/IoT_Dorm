@@ -4,24 +4,23 @@ SA_linebot.py connects this module to IoTtalk:
     next_outgoing()  -> Msg-I  (commands for DormMeter)
     handle_iottalk() <- Msg-O  (results and updates from DormMeter)
 """
-import glob
 import logging
-import os
 import queue
 import re
 import threading
 import time
 import uuid
+from datetime import datetime
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from flask import Flask, abort, request, send_from_directory
 from linebot.v3 import WebhookHandler
 from linebot.v3.exceptions import InvalidSignatureError
-from linebot.v3.messaging import (ApiClient, Configuration, ImageMessage, MessagingApi, PushMessageRequest,
-                                  ReplyMessageRequest, ShowLoadingAnimationRequest, TextMessage)
+from linebot.v3.messaging import (ApiClient, Configuration, MessagingApi, PushMessageRequest, ReplyMessageRequest,
+                                  ShowLoadingAnimationRequest, TextMessage)
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
-from bot import bot_db, chart_generator, tunnel
+from bot import bot_db, flex_chart, tunnel
 from common import config, protocol
 
 log = logging.getLogger('DormLineBot')
@@ -32,7 +31,6 @@ configuration = Configuration(access_token=config.LINE_CHANNEL_ACCESS_TOKEN)
 ROOM_RE = re.compile(r'^[A-Za-z]\d{3,4}$')
 PHONE_RE = re.compile(r'^\d{8,10}$')
 REPLY_TOKEN_TTL = 50        # seconds; later answers go out as push messages instead of replies
-CHART_KEEP_SECONDS = 7 * 86400
 HELP = ('宿舍電費小幫手 ⚡\n'
         '・綁定 <房號> <電話>　例如：綁定 D203 0912345678\n'
         '・查詢　目前儲值餘額\n'
@@ -170,17 +168,13 @@ def check_low_balance(room, msg):
         bot_db.set_alerted(room, False)     # recharged: warn again next time it drops
 
 # ---------- charts ----------
-chart_lock = threading.Lock()   # pyplot is not thread-safe
-
-def make_chart(room, records):
-    now = time.time()
-    for old in glob.glob(os.path.join(config.CHART_DIR, f'usage_{room}_*.png')):
-        if now - os.path.getmtime(old) > CHART_KEEP_SECONDS:
-            os.remove(old)
-    name = f'usage_{room}_{uuid.uuid4().hex[:12]}.png'   # unguessable: the tunnel URL is public
-    with chart_lock:
-        chart_generator.generate_chart(records, os.path.join(config.CHART_DIR, name))
-    return name
+def stale_note(timestamp):
+    """Warning line when the newest record is older than two meter updates, else an empty string."""
+    last = datetime.strptime(timestamp, bot_db.TIME_FMT).replace(tzinfo=bot_db.TW)
+    if (datetime.now(bot_db.TW) - last).total_seconds() <= 2 * config.METER_POLL_MINUTES * 60:
+        return ''
+    log.error(f'Newest record is from {timestamp}. Are the devices still bound in the IoTtalk project?')
+    return f'\n⚠️ 資料只到 {last:%m/%d %H:%M}，之後電表沒有傳回新資料。'
 
 def chart_messages(room, header=''):
     """Summary text + 24 h chart for a room, or None when there are no records yet."""
@@ -188,13 +182,8 @@ def chart_messages(room, header=''):
     if not records:
         return None
     used = sum(max(0.0, a[1] - b[1]) for a, b in zip(records, records[1:]))
-    text = f'{header}{room} 目前餘額：{records[-1][1]:g} 元\n過去 24 小時用掉約 {used:.1f} 元'
-    base = tunnel.public_url()
-    if not base:
-        log.error('No public URL for chart images: run "python -m bot.tunnel" or set PUBLIC_URL in .env')
-        return [TextMessage(text=text)]
-    url = f'{base}/charts/{make_chart(room, records)}'
-    return [TextMessage(text=text), ImageMessage(originalContentUrl=url, previewImageUrl=url)]
+    text = f'{header}{room} 目前餘額：{records[-1][1]:g} 元\n過去 24 小時用掉約 {used:.1f} 元' + stale_note(records[-1][0])
+    return [TextMessage(text=text), flex_chart.balance_chart(room, records, bot_db.TIME_FMT)]
 
 def daily_report():
     users = bot_db.all_users()
@@ -261,6 +250,7 @@ def callback():
 
 @app.route('/charts/<path:filename>')
 def charts(filename):
+    """PNG charts sent before 2026-12-17; new charts are drawn inside the message."""
     return send_from_directory(config.CHART_DIR, filename)
 
 def run():
