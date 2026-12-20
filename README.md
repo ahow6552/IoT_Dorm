@@ -1,8 +1,8 @@
 # DormBot：宿舍電費 LINE Bot（不經過 IoTtalk 的版本）
 
-在 LINE 上綁定宿舍房號後，可以查詢電費餘額、看 24 小時的餘額折線圖。餘額偏低時 bot 會主動通知，每天晚上也會推播日報。需求和爬蟲沿用 [NYCU_TN_DORM](https://github.com/HongKai90/NYCU_TN_DORM)。
+在 LINE 上綁定宿舍房號後，可以查詢電費餘額、看 24 小時的餘額折線圖。餘額偏低時 bot 會主動通知，每天晚上也會推播日報。
 
-這是 `standalone` 分支：功能和 `main` 分支的 IoTtalk 版相同，但 LINE bot 和電表讀取合併成一個程式，彼此直接呼叫，不需要任何 IoTtalk 設定。
+這是 `standalone` 分支：功能和 `main` 分支的 IoTtalk 版相同，但 LINE bot 和電表讀取合併成一個程式，彼此直接呼叫，**不需要任何 IoTtalk 設定**。
 
 ```
 LINE 使用者
@@ -33,6 +33,8 @@ LINE 平台 ──webhook──▶ ngrok ──▶ app.py（port 5002）
 
 需要：Linux、Python 3.10 以上、tmux、ngrok（已用 `ngrok config add-authtoken` 登入）。
 
+**請部屬在學校網域底下的機器(140.113.xxx.xx)**
+
 1. **安裝**
    ```bash
    ./deploy.sh setup
@@ -49,17 +51,19 @@ LINE 平台 ──webhook──▶ ngrok ──▶ app.py（port 5002）
    ```bash
    ./deploy.sh start
    ```
-   bot 會在 tmux 背景執行，關掉終端機或 VSCode 也會繼續跑。ngrok 的處理方式：
+   bot 會在 tmux 背景執行，關掉終端機或 VSCode 也會繼續跑。
+
+   ngrok 的處理方式：
    - 機器上還沒有 ngrok：在同一個 tmux session 裡開一個。
    - 已經有 ngrok 在跑：在它上面多開一條 tunnel，不影響其他 tunnel。
 
-4. **設定 webhook**
+5. **設定 webhook**
    ```bash
    ./deploy.sh webhook
    ```
    把 LINE 的 webhook 設成目前的 ngrok 網址，並請 LINE 送一次測試呼叫。看到 `✅ 成功` 就完成了。
 
-5. **在 LINE 加 bot 好友**，傳 `綁定 D203 0912345678`（換成自己的房號和電話）。
+6. **在 LINE 加 bot 好友**，傳 `綁定 A123 0912345678`（換成自己的房號和電話）。
 
 ## 日常操作
 
