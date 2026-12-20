@@ -54,6 +54,6 @@ BOT_PORT = int(_get('BOT_PORT', 5002))
 PUBLIC_URL = _get('PUBLIC_URL')                         # optional; otherwise read from the local ngrok agent
 BOT_DB = _path('BOT_DB', 'data/bot.db')
 CHART_DIR = _path('CHART_DIR', 'data/charts')
-LOW_BALANCE = float(_get('LOW_BALANCE', 100))           # NTD; used when the IoTtalk join function is not set
+POWER_LIGHT_ROOM = (_get('POWER_LIGHT_ROOM') or '').upper()   # room shown on Group 1's alarm station; empty = off
 DAILY_REPORT_TIME = _get('DAILY_REPORT_TIME', '20:00')  # HH:MM, Asia/Taipei
 METER_TIMEOUT = float(_get('METER_TIMEOUT', 20))        # seconds to wait for DormMeter before giving up

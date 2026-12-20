@@ -9,7 +9,6 @@ Balance-I -> Msg-O (results back to the LINE bot)
     {"type": "bind" | "query", "req": "...", "room": "D203", "ok": true, "balance": 812.5, "time": "..."}
     {"type": "update", "room": "D203", "ok": true, "balance": 812.5, "time": "..."}   # scheduled
     on failure: {"ok": false, "error": "..."}
-    the optional IoTtalk join function adds "low": true/false
 
 LINE user ids never cross IoTtalk; the bot maps "req" back to the user locally.
 """

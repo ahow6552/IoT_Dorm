@@ -10,7 +10,6 @@ DormLineBot ──Msg-I──▶ IoTtalk ──Query-O──▶ DormMeter ──
  (LineBot model)                              (DormMeter model)
    ▲                                             │  每 15 分鐘自動更新
    └───Msg-O◀── IoTtalk ◀──Balance-I─────────────┘
-          (join function：判斷低餘額)
 ```
 
 - **DormMeter**（虛擬感測器）：爬宿舍電費系統，結果送到 `Balance-I`；從 `Query-O` 接收指令。電話號碼只存在這一端的資料庫（`data/meter.db`）。
@@ -40,15 +39,7 @@ DormLineBot ──Msg-I──▶ IoTtalk ──Query-O──▶ DormMeter ──
 3. 連兩條線：
    - **Join 1**：`DormLineBot.Msg-I` → `DormMeter.Query-O`
    - **Join 2**：`DormMeter.Balance-I` → `DormLineBot.Msg-O`
-4. （選用）在 Join 2 掛上 join function，程式碼在 [common/iottalk_join_function.py](common/iottalk_join_function.py)：
-   ```python
-   def run(*args):
-       import json
-       msg = json.loads(args[0])
-       if msg.get('ok'):
-           msg['low'] = msg['balance'] < 100
-       return json.dumps(msg)
-   ```
+4. 兩條線都**不要掛 join function**。低餘額由 bot 自己判斷（見第 4 節）；第 1 組也要求合併前拿掉，因為函式一出錯，整個 Project 的資料都會停。
 
 兩個裝置的 device_id 依機器固定產生，重新啟動仍是同一台裝置。如果重啟後連線不見了，在專案頁面重新連上即可。
 
@@ -63,7 +54,7 @@ Msg-I → Query-O
 Balance-I → Msg-O
   {"type":"query", "req":"a1b2c3d4","room":"D203","ok":true,"balance":812.5,"time":"..."}
   {"type":"update","room":"D203","ok":true,"balance":812.5,"time":"..."}    ← 每 15 分鐘
-  失敗時：{"ok":false,"error":"..."}；有 join function 時會多一個 "low": true/false
+  失敗時：{"ok":false,"error":"..."}
 ```
 
 課程的 IoTtalk server 和 MQTT broker 是全班共用帳密，所以 LINE user ID 和姓名不會經過 IoTtalk；電話只在綁定時經過一次。bot 用 `req` 對應回發問的使用者。
@@ -114,17 +105,37 @@ cd /ahow/IoT/DormBot
 | `解除綁定` | 刪除綁定；該房間沒有其他人綁定時，電表端也會刪掉電話 |
 
 自動推播：
-- 餘額低於門檻時通知同房間所有綁定者，每次跌破只通知一次，儲值後重新計算。
+- 餘額偏低時通知同房間所有綁定者。等級變嚴重才通知，同一個等級只通知一次，儲值後重新計算。
 - 每天 `DAILY_REPORT_TIME`（預設 20:00）推播日報。
 - 推播（push）有每月免費則數限制；查詢結果盡量用回覆（reply），回覆不計入則數。
 
+### 低餘額規則（第 1 組的規則）
+
+規則來自第 1 組的 [dormlink.py](dormlink.py)，由 [bot/power_alert.py](bot/power_alert.py) 套用到每一間房。先算出過去 7 天平均一天用多少（D），有儲值的那一段不算：
+
+| 等級 | 條件 | 通知文字 |
+|---|---|---|
+| 0 | 夠用 | 不通知 |
+| 1 | 剩不到 7 天份（餘額 ≤ 7 × D） | 「電費剩 135 元，最近平均一天用 20 元，大約還能用 6 天，記得加值」 |
+| 2 | 剩不到一半（餘額 < 3.5 × D） | 同上，結尾是「請快加值！」 |
+
+紀錄還不到一天、算不出 D 時，改用固定門檻：100 元以下是等級 1，低於 50 元是等級 2。`查詢` 的回覆在等級 1 以上也會附上這段文字。
+
+### 第 1 組警報站的電費燈
+
+`.env` 設定 `POWER_LIGHT_ROOM=房號` 後，bot 啟動時會多開一個 IoTtalk 裝置 **DormLink**。它把這一間房的餘額和平均用量送到 `PowerUse-I`，第 1 組警報站的電費燈就會照上面的等級閃或恆亮。留空就不啟動 DormLink。
+
+- 只能選一間房：DormLink 的資料裡沒有房號。
+- `dormlink.py`、`iot_device.py` 是第 1 組提供的檔案，原封不動放在根目錄；她們給新版時直接覆蓋。
+- DormLink 的裝置編號存在 `data/.mac_dormlink`，不要刪；刪掉會變成新裝置，要在 GUI 重新綁定。
+- DormLink 要放在第 1 組的 `Car_project`（老師要求兩組合併成一個 Project），第 1 組的對接說明和接線圖放在本機的 `connected/`（不進 git）。
 ## 5. 測試
 
 ```bash
 ./venv/bin/python tests/test_flow.py
 ```
 
-離線模擬整條流程：LINE webhook → Msg-I → IoTtalk → Query-O → DormMeter → Balance-I → join function → Msg-O → LINE。爬蟲和 LINE API 用假的，不會連網。共 38 項檢查，涵蓋綁定、查詢、低餘額通知、圖表、日報、逾時、隱私和解除綁定。
+離線模擬整條流程：LINE webhook → Msg-I → IoTtalk → Query-O → DormMeter → Balance-I → Msg-O → LINE。爬蟲和 LINE API 用假的，不會連網。共 43 項檢查，涵蓋綁定、查詢、低餘額通知、電費燈、圖表、日報、逾時、隱私和解除綁定。
 
 ## 檔案
 
@@ -135,18 +146,20 @@ DormBot/
 ├── SA_meter.py                   DormMeter DA：Balance-I / Query-O、爬蟲工作佇列、定時更新
 ├── SA_linebot.py                 DormLineBot DA：Msg-I / Msg-O
 ├── DAI.py  DAN.py  csmapi.py     IoTtalk Dummy_Device 框架（原封不動）
+├── dormlink.py  iot_device.py    第 1 組提供：DormLink 裝置與低餘額規則（原封不動）
 ├── meter/                        電表端
 │   └── checkDorm.py              宿舍電費爬蟲（沿用 NYCU_TN_DORM）
 ├── bot/                          LINE Bot 端
 │   ├── linebot_app.py            LINE webhook、指令、回覆/推播、圖表、日報
 │   ├── bot_db.py                 SQLite：使用者 ↔ 房號、用電紀錄、通知狀態
 │   ├── flex_chart.py             聊天室裡的餘額折線圖（LINE Flex Message，不用下載圖片）
+│   ├── power_alert.py            低餘額規則（第 1 組的）、啟動 DormLink 送電費燈
 │   ├── chart_generator.py        畫 PNG 折線圖（沿用 NYCU_TN_DORM），目前沒有用到
 │   └── tunnel.py                 取得 / 加開 ngrok tunnel
 ├── common/                       兩端共用
 │   ├── config.py                 讀取 .env 的設定
-│   ├── protocol.py               經過 IoTtalk 的 JSON 訊息格式
-│   └── iottalk_join_function.py  Join 2 的 join function（貼到 IoTtalk 網頁用）
+│   └── protocol.py               經過 IoTtalk 的 JSON 訊息格式
+├── connected/                    和第 1 組對接的規格、接線圖、檢查筆記（只在本機，不進 git）
 ├── tests/test_flow.py            離線整體測試
 ├── data/                         執行時產生：meter.db、bot.db、charts/（不進 git）
 └── .env                          密鑰與設定（不進 git，範本是 .env.example）

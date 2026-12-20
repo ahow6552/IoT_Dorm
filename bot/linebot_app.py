@@ -20,7 +20,7 @@ from linebot.v3.messaging import (ApiClient, Configuration, MessagingApi, PushMe
                                   ShowLoadingAnimationRequest, TextMessage)
 from linebot.v3.webhooks import FollowEvent, MessageEvent, TextMessageContent
 
-from bot import bot_db, flex_chart, tunnel
+from bot import bot_db, flex_chart, power_alert, tunnel
 from common import config, protocol
 
 log = logging.getLogger('DormLineBot')
@@ -119,10 +119,6 @@ def _expire_loop():
             log.exception('expire_pending failed')
 
 # ---------- results from DormMeter through IoTtalk ----------
-def is_low(msg):
-    low = msg.get('low')    # set by the IoTtalk join function, when it is attached
-    return bool(low) if low is not None else msg['balance'] < config.LOW_BALANCE
-
 def handle_iottalk(msg):
     if not msg or msg.get('type') not in ('bind', 'query', 'update') or not msg.get('room'):
         log.warning(f'Ignored a Msg-O sample that is not a DormMeter result: {msg!r}')
@@ -130,9 +126,10 @@ def handle_iottalk(msg):
     room = msg['room']
     if msg.get('ok'):
         bot_db.record_usage(room, msg['balance'])
+        level, alert = power_alert.assess(room, msg['balance'])
     if msg['type'] == 'update':
         if msg.get('ok'):
-            check_low_balance(room, msg)
+            check_low_balance(room, level, alert)
         else:
             log.error(f'Scheduled update for {room} failed: {msg.get("error")}')
         return
@@ -154,18 +151,16 @@ def handle_iottalk(msg):
         text = f'綁定成功！\n房號：{room}\n目前餘額：{msg["balance"]:g} 元'
     else:
         text = f'房號：{room}\n儲值餘額：{msg["balance"]:g} 元\n查詢時間：{msg.get("time", "")}'
-    if is_low(msg):
-        text += '\n⚠️ 餘額偏低，記得儲值！'
+    if level:
+        text += f'\n⚠️ {alert}'
     answer(p, text)
 
-def check_low_balance(room, msg):
-    low, alerted = is_low(msg), bot_db.get_alerted(room)
-    if low and not alerted:
+def check_low_balance(room, level, alert):
+    """Push when the level gets worse (0 -> 1 -> 2); a recharge lowers it, so the next drop warns again."""
+    if level > bot_db.get_alert_level(room):
         for user in bot_db.users_in_room(room):
-            push(user, f'⚠️ {room} 電費餘額只剩 {msg["balance"]:g} 元，記得儲值！')
-        bot_db.set_alerted(room, True)
-    elif not low and alerted:
-        bot_db.set_alerted(room, False)     # recharged: warn again next time it drops
+            push(user, f'⚠️ {room} {alert}')
+    bot_db.set_alert_level(room, level)
 
 # ---------- charts ----------
 def stale_note(timestamp):
@@ -255,6 +250,7 @@ def charts(filename):
 
 def run():
     threading.Thread(target=_expire_loop, daemon=True).start()
+    power_alert.start()
     hour, minute = map(int, config.DAILY_REPORT_TIME.split(':'))
     scheduler = BackgroundScheduler(timezone='Asia/Taipei')
     scheduler.add_job(daily_report, 'cron', hour=hour, minute=minute)

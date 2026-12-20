@@ -1,7 +1,7 @@
 """Offline end-to-end test of the whole flow, with no network:
 
     LINE webhook -> Msg-I -> (IoTtalk, simulated) -> Query-O -> DormMeter -> Balance-I
-    -> (IoTtalk + join function) -> Msg-O -> LINE reply / push
+    -> IoTtalk -> Msg-O -> LINE reply / push
 
 The school crawler and the LINE API are replaced with fakes.  Run:  ./venv/bin/python tests/test_flow.py
 """
@@ -18,14 +18,14 @@ TMP = tempfile.mkdtemp(prefix='dormbot-test-')
 os.environ.update({
     'LINE_CHANNEL_SECRET': 'test-secret', 'LINE_CHANNEL_ACCESS_TOKEN': 'test-token',
     'METER_DB': os.path.join(TMP, 'meter.db'), 'BOT_DB': os.path.join(TMP, 'bot.db'),
-    'CHART_DIR': os.path.join(TMP, 'charts'), 'PUBLIC_URL': 'https://example.test', 'LOW_BALANCE': '100',
+    'CHART_DIR': os.path.join(TMP, 'charts'), 'PUBLIC_URL': 'https://example.test',
 })
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import SA_linebot
 import SA_meter
-from bot import bot_db, flex_chart, linebot_app
-from common import config, iottalk_join_function
+from bot import bot_db, flex_chart, linebot_app, power_alert
+from common import config
 
 # ---------- fakes ----------
 PHONES = {'D203': '0912345678', 'B106': '0911111111'}   # what the school system accepts
@@ -47,7 +47,6 @@ linebot_app._show_loading = lambda user: None
 
 # ---------- simulated IoTtalk server ----------
 crossed = []        # every sample that went through IoTtalk
-use_join = True     # apply the join function on Balance-I -> Msg-O
 
 def iottalk():
     for _ in range(100):
@@ -63,7 +62,7 @@ def iottalk():
         res = SA_meter.Balance_I()
         if res is not None:
             crossed.append(res)
-            SA_linebot.Msg_O([iottalk_join_function.run(res) if use_join else res])
+            SA_linebot.Msg_O([res])
             moved = True
         if not moved:
             return
@@ -125,7 +124,7 @@ ok('bind stored on both sides', bot_db.get_room('U1') == 'D203' and SA_meter.get
 
 line_says('U1', '查詢', 't6')
 ok('query -> balance reply', sent[-1][:2] == ('reply', 't6') and '儲值餘額：150 元' in sent[-1][2][0]
-   and '偏低' not in sent[-1][2][0], sent[-1])
+   and '⚠️' not in sent[-1][2][0], sent[-1])
 
 line_says('U2', '綁定 D203 0912345678', 't7')
 ok('roommate binds the same room', set(bot_db.users_in_room('D203')) == {'U1', 'U2'})
@@ -135,25 +134,36 @@ ok('privacy: phone crosses only in bind commands',
    all('"type":"bind"' in c and '"ok"' not in c for c in crossed if '0912345678' in c), crossed)
 ok('privacy: student name never crosses IoTtalk', not any('\\u738b' in c or '王' in c for c in crossed))
 
+# Less than a day of records: Group 1's rule uses the fixed thresholds, 100 (level 1) and 50 (level 2).
 out = scheduled_update(D203=120.0)
-ok('update above threshold -> no push', out == [], out)
+ok('low balance: above 100 with no history -> no push', out == [], out)
 out = scheduled_update(D203=90.0)
-ok('update drops below threshold -> alert both roommates',
-   sorted(m[1] for m in out) == ['U1', 'U2'] and all(m[0] == 'push' and '只剩 90' in m[2][0] for m in out), out)
+ok('low balance: level 1 -> both roommates get 記得加值',
+   sorted(m[1] for m in out) == ['U1', 'U2'] and all(m[0] == 'push' and m[2] == ['⚠️ D203 電費剩 90 元，記得加值'] for m in out), out)
 out = scheduled_update(D203=80.0)
-ok('still low -> no repeated alert', out == [], out)
+ok('low balance: same level -> no repeated push', out == [], out)
+out = scheduled_update(D203=45.0)
+ok('low balance: worse (level 2) -> push again with 請快加值', len(out) == 2 and '請快加值' in out[0][2][0], out)
 out = scheduled_update(D203=500.0)
-ok('recharge -> no push, alert re-armed', out == [] and not bot_db.get_alerted('D203'), out)
-use_join = False
+ok('low balance: recharge -> no push, level back to 0', out == [] and bot_db.get_alert_level('D203') == 0, out)
 out = scheduled_update(D203=99.0)
-ok('without the join function the bot uses LOW_BALANCE', len(out) == 2 and '只剩 99' in out[0][2][0], out)
-use_join = True
+ok('low balance: drops again after recharge -> push again', len(out) == 2 and '電費剩 99 元' in out[0][2][0], out)
+line_says('U1', '查詢', 't7b')
+ok('low balance: query reply carries the warning', '⚠️ 電費剩 99 元，記得加值' in sent[-1][2][0], sent[-1])
+
+now = time.time()
+with bot_db._db() as conn:     # Z999 used 20 元 a day over the last 6 days
+    conn.executemany('INSERT INTO usage_records (room, timestamp, balance) VALUES (?, ?, ?)',
+                     [('Z999', time.strftime(bot_db.TIME_FMT, time.localtime(now - d * 86400)), 200 + 20 * d) for d in range(6, 0, -1)])
+levels = [power_alert.assess('Z999', b) for b in (150, 135, 60)]
+ok('low balance: 20 元 a day -> 7 days = 140 元; 150 fine, 135 level 1, 60 (under half) level 2',
+   [lv for lv, _ in levels] == [0, 1, 2] and '最近平均一天用 20 元，大約還能用 6 天' in levels[1][1], levels)
 
 line_says('U1', '圖表', 't8')
 kind, token, items = sent[-1]
 ok('chart -> text + drawn chart', kind == 'reply' and len(items) == 2 and '目前餘額：99 元' in items[0]
    and items[1] == 'D203 過去 24 小時餘額圖表', sent[-1])
-ok('chart: 24h usage counts drops only (recharge ignored)', '用掉約 471.0 元' in items[0], items[0])  # 150→120→90→80 (60) + 500→99 (401)
+ok('chart: 24h usage counts drops only (recharge ignored)', '用掉約 506.0 元' in items[0], items[0])  # 150→120→90→80→45 (105) + 500→99 (401)
 ok('fresh data -> no stale warning', '資料只到' not in items[0], items[0])
 ok('data older than two updates -> stale warning', '資料只到 11/25 22:00' in linebot_app.stale_note('2026-11-25 22:00:00'))
 os.makedirs(config.CHART_DIR, exist_ok=True)
@@ -188,6 +198,19 @@ ok('drawn chart: a period without data is shown in the light colour',
    '沒有資料' in texts and {b['backgroundColor'] for b in line} == {flex_chart.LINE, flex_chart.NO_DATA})
 ok('drawn chart: one record, equal times or a flat balance still draw',
    all(len(drawn(r)[0]) == flex_chart.COLUMNS for r in (day[:1], [day[0], day[0]], [(t, 5) for t, _ in day[:3]])))
+
+class FakeLink:
+    calls = []
+    def power(self, balance, rows):
+        self.calls.append((balance, len(rows)))
+power_alert.start()
+ok('power light: POWER_LIGHT_ROOM empty -> DormLink not started', power_alert.link is None)
+power_alert.link, config.POWER_LIGHT_ROOM = FakeLink(), 'D203'
+scheduled_update(D203=98.0)
+power_alert.assess('Z999', 100)
+ok('power light: only POWER_LIGHT_ROOM goes to the alarm station, with its 7-day records',
+   FakeLink.calls == [(98.0, len(bot_db.get_records('D203', 24 * 7)))], FakeLink.calls)
+power_alert.link, config.POWER_LIGHT_ROOM = None, ''
 
 n = len(sent)
 linebot_app.daily_report()

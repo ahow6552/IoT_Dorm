@@ -58,13 +58,14 @@ def get_records(room, hours=24):
                             'WHERE room = ? AND timestamp >= ? ORDER BY timestamp', (room, since)).fetchall()
 
 
-# ---------- low-balance alert state (so each drop below the threshold alerts once) ----------
-def get_alerted(room):
+# ---------- low-balance level last notified (0/1/2, see bot/power_alert.py), so each level alerts once ----------
+# The column is still called "alerted": it used to hold 0/1, which reads the same as levels 0/1.
+def get_alert_level(room):
     with _db() as conn:
         row = conn.execute('SELECT alerted FROM alerts WHERE room = ?', (room,)).fetchone()
-    return bool(row and row[0])
+    return int(row[0]) if row else 0
 
-def set_alerted(room, alerted):
+def set_alert_level(room, level):
     with _db() as conn:
         conn.execute('INSERT INTO alerts (room, alerted) VALUES (?, ?) '
-                     'ON CONFLICT(room) DO UPDATE SET alerted = excluded.alerted', (room, int(alerted)))
+                     'ON CONFLICT(room) DO UPDATE SET alerted = excluded.alerted', (room, int(level)))
