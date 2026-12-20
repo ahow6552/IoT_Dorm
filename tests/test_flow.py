@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import SA_linebot
 import SA_meter
-from bot import bot_db, linebot_app
+from bot import bot_db, flex_chart, linebot_app
 from common import config, iottalk_join_function
 
 # ---------- fakes ----------
@@ -38,9 +38,9 @@ def fake_query_dorm(room, phone):
 
 SA_meter.query_dorm = fake_query_dorm
 
-sent = []   # (kind, reply token or user id, [texts / image urls])
+sent = []   # (kind, reply token or user id, [texts / chart alt texts])
 def _fmt(messages):
-    return [getattr(m, 'text', None) or m.original_content_url for m in messages]
+    return [getattr(m, 'text', None) or m.alt_text for m in messages]
 linebot_app._reply = lambda token, messages: sent.append(('reply', token, _fmt(messages)))
 linebot_app._push = lambda user, messages: sent.append(('push', user, _fmt(messages)))
 linebot_app._show_loading = lambda user: None
@@ -151,16 +151,43 @@ use_join = True
 
 line_says('U1', '圖表', 't8')
 kind, token, items = sent[-1]
-ok('chart -> text + image url', kind == 'reply' and len(items) == 2 and '目前餘額：99 元' in items[0]
-   and items[1].startswith('https://example.test/charts/usage_D203_'), sent[-1])
+ok('chart -> text + drawn chart', kind == 'reply' and len(items) == 2 and '目前餘額：99 元' in items[0]
+   and items[1] == 'D203 過去 24 小時餘額圖表', sent[-1])
 ok('chart: 24h usage counts drops only (recharge ignored)', '用掉約 471.0 元' in items[0], items[0])  # 150→120→90→80 (60) + 500→99 (401)
-chart_path = '/charts/' + items[1].rsplit('/', 1)[1]
-r = client.get(chart_path)
-ok('chart image is served', r.status_code == 200 and r.mimetype == 'image/png', (r.status_code, r.mimetype))
+ok('fresh data -> no stale warning', '資料只到' not in items[0], items[0])
+ok('data older than two updates -> stale warning', '資料只到 11/25 22:00' in linebot_app.stale_note('2026-11-25 22:00:00'))
+os.makedirs(config.CHART_DIR, exist_ok=True)
+open(os.path.join(config.CHART_DIR, 'old.png'), 'wb').close()
+r = client.get('/charts/old.png')
+ok('chart images sent earlier are still served', r.status_code == 200 and r.mimetype == 'image/png', (r.status_code, r.mimetype))
 leaks = ['/charts/../bot.db', '/charts/%2e%2e/bot.db', '/charts/..%2fmeter.db', '/data/bot.db', '/bot.db']
 ok('databases next to the charts folder are not served',
    os.path.exists(config.BOT_DB) and all(client.get(p).status_code == 404 for p in leaks),
    [(p, client.get(p).status_code) for p in leaks])
+
+def drawn(records):
+    """(line boxes, all texts, JSON size) of the drawn chart."""
+    contents = flex_chart.balance_chart('D203', records, bot_db.TIME_FMT).to_dict()['contents']
+    raw = json.dumps(contents)
+    assert 'http' not in raw, 'the chart must not depend on any URL'
+    plot = contents['body']['contents'][2]['contents'][1]['contents']
+    line = [b for b in plot if b['backgroundColor'] in (flex_chart.LINE, flex_chart.NO_DATA)]
+    return line, json.dumps(contents, ensure_ascii=False), len(raw)
+px = lambda b, k: int(b[k][:-2])
+day = [(f'2026-11-25 {i // 12:02d}:{i % 12 * 5:02d}:00', 200 - i * 0.1) for i in range(288)]
+line, texts, size = drawn(day)
+ok('drawn chart: full day stays under the 30 KB LINE limit', len(line) == flex_chart.COLUMNS and size < 30000, (len(line), size))
+ok('drawn chart: neighbouring pieces touch, so the line has no holes',
+   all(px(a, 'offsetTop') <= px(b, 'offsetTop') + px(b, 'height') and px(b, 'offsetTop') <= px(a, 'offsetTop') + px(a, 'height')
+       for a, b in zip(line, line[1:])), line)
+ok('drawn chart: falling balance goes down, with value and hour labels',
+   px(line[0], 'offsetTop') < 15 and px(line[-1], 'offsetTop') > 165 and '"180"' in texts and '"03:00"' in texts, (line[0], line[-1]))
+ok('drawn chart: complete data has no gap note', '沒有資料' not in texts)
+line, texts, _ = drawn(day[:60] + day[200:])
+ok('drawn chart: a period without data is shown in the light colour',
+   '沒有資料' in texts and {b['backgroundColor'] for b in line} == {flex_chart.LINE, flex_chart.NO_DATA})
+ok('drawn chart: one record, equal times or a flat balance still draw',
+   all(len(drawn(r)[0]) == flex_chart.COLUMNS for r in (day[:1], [day[0], day[0]], [(t, 5) for t, _ in day[:3]])))
 
 n = len(sent)
 linebot_app.daily_report()
