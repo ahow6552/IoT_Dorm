@@ -70,7 +70,7 @@ Balance-I → Msg-O
 
 ## 2. LINE 設定
 
-1. 在 [LINE Developers](https://developers.line.biz/) **新開一個** Messaging API channel（不要用正在上線的 NYCU_TN_DORM channel）。
+1. 在 [LINE Developers](https://developers.line.biz/) **新開一個** Messaging API channel。
 2. 把 Channel secret 和 Channel access token 填到 `.env` 的 `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`。
 3. 關閉「自動回應訊息」。
 4. Webhook URL 等第 3 節開好 tunnel 後再填。
